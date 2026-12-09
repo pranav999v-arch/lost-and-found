@@ -65,4 +65,5 @@ export function initDatabase() {
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
   `);
+  db.prepare("INSERT OR IGNORE INTO users(id,name,email,password_hash,role) VALUES (1,'Public Reporter','public@lostfound.local','','student')").run();
 }

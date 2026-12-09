@@ -38,51 +38,53 @@ router.post('/auth/login', rateLimit({ windowMs: 15*60*1000, limit: 20 }), (req,
   res.json({token,user:{id:user.id,name:user.name,email:user.email,role:user.role,emailVerified:!!user.email_verified}});
 });
 
-router.get('/dashboard/stats', authRequired, (req:AuthRequest,res) => {
-  const id=req.user!.id; const counts=(table:string)=>db.prepare(`SELECT COUNT(*) count FROM ${table} WHERE user_id=?`).get(id) as any;
-  const potentialMatches=(db.prepare('SELECT COUNT(*) count FROM matches m JOIN lost_items l ON l.id=m.lost_item_id WHERE l.user_id=?').get(id) as any).count;
-  const pendingClaims=(db.prepare('SELECT COUNT(*) count FROM matches m JOIN lost_items l ON l.id=m.lost_item_id WHERE l.user_id=? AND m.status IN (?,?)').get(id,'potential','review') as any).count;
-  res.json({lost:counts('lost_items').count,found:counts('found_items').count,potentialMatches,pendingClaims,recovered:(db.prepare('SELECT COUNT(*) count FROM recovery_records WHERE user_id=? AND status=?').get(id,'completed') as any).count});
+router.get('/dashboard/stats', (_req,res) => {
+  const lost=(db.prepare('SELECT COUNT(*) count FROM lost_items').get() as any).count;
+  const found=(db.prepare('SELECT COUNT(*) count FROM found_items').get() as any).count;
+  const potentialMatches=(db.prepare('SELECT COUNT(*) count FROM matches').get() as any).count;
+  const pendingClaims=(db.prepare("SELECT COUNT(*) count FROM matches WHERE status IN ('potential','review')").get() as any).count;
+  const recovered=(db.prepare("SELECT COUNT(*) count FROM recovery_records WHERE status='completed'").get() as any).count;
+  res.json({lost,found,potentialMatches,pendingClaims,recovered});
 });
 
-router.get('/analytics', authRequired, (req:AuthRequest,res) => {
+router.get('/analytics', (_req,res) => {
   const lostByCategory=db.prepare('SELECT category, COUNT(*) value FROM lost_items GROUP BY category ORDER BY value DESC').all();
   const foundByCategory=db.prepare('SELECT category, COUNT(*) value FROM found_items GROUP BY category ORDER BY value DESC').all();
   const recovery=(db.prepare("SELECT COUNT(*) count FROM recovery_records WHERE status='completed'").get() as any).count;
   res.json({lostByCategory,foundByCategory,recovery});
 });
 
-router.post('/items/lost',authRequired,upload.single('image'),async (req:AuthRequest,res) => {
+router.post('/items/lost',upload.single('image'),async (req:AuthRequest,res) => {
   const body= z.object({itemName:z.string().min(2),category:z.string().min(2),description:z.string().min(10),brand:z.string().optional(),colour:z.string().optional(),distinctiveCharacteristics:z.string().optional(),lostDate:z.string(),lostTime:z.string().optional(),location:z.string().min(2),additionalDetails:z.string().optional(),latitude:z.coerce.number().optional(),longitude:z.coerce.number().optional()}).safeParse(req.body);
   if(!body.success)return res.status(400).json({error:'Invalid lost-item data',issues:body.error.flatten()});
   const b=body.data; const imageUrl=req.file?`/uploads/${req.file.filename}`:undefined;
-  const result=db.prepare(`INSERT INTO lost_items(user_id,item_name,category,description,brand,colour,distinctive_characteristics,lost_date,lost_time,location,latitude,longitude,additional_details,image_url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(req.user!.id,b.itemName,b.category,b.description,b.brand||null,b.colour||null,b.distinctiveCharacteristics||null,b.lostDate,b.lostTime||null,b.location,b.latitude||null,b.longitude||null,b.additionalDetails||null,imageUrl||null);
+  const result=db.prepare(`INSERT INTO lost_items(user_id,item_name,category,description,brand,colour,distinctive_characteristics,lost_date,lost_time,location,latitude,longitude,additional_details,image_url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(1,b.itemName,b.category,b.description,b.brand||null,b.colour||null,b.distinctiveCharacteristics||null,b.lostDate,b.lostTime||null,b.location,b.latitude||null,b.longitude||null,b.additionalDetails||null,imageUrl||null);
   const id=Number(result.lastInsertRowid); const matches=await runMatching('lost',id);
   res.status(201).json({id,status:'open',matches});
 });
 
-router.post('/items/found',authRequired,upload.single('image'),async (req:AuthRequest,res) => {
+router.post('/items/found',upload.single('image'),async (req:AuthRequest,res) => {
   const body=z.object({itemName:z.string().min(2),category:z.string().min(2),description:z.string().min(10),brand:z.string().optional(),colour:z.string().optional(),distinctiveCharacteristics:z.string().optional(),foundDate:z.string(),foundTime:z.string().optional(),location:z.string().min(2),additionalDetails:z.string().optional(),latitude:z.coerce.number().optional(),longitude:z.coerce.number().optional()}).safeParse(req.body);
   if(!body.success)return res.status(400).json({error:'Invalid found-item data',issues:body.error.flatten()});
   const b=body.data; const imageUrl=req.file?`/uploads/${req.file.filename}`:undefined;
-  const result=db.prepare(`INSERT INTO found_items(user_id,item_name,category,description,brand,colour,distinctive_characteristics,found_date,found_time,location,latitude,longitude,additional_details,image_url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(req.user!.id,b.itemName,b.category,b.description,b.brand||null,b.colour||null,b.distinctiveCharacteristics||null,b.foundDate,b.foundTime||null,b.location,b.latitude||null,b.longitude||null,b.additionalDetails||null,imageUrl||null);
+  const result=db.prepare(`INSERT INTO found_items(user_id,item_name,category,description,brand,colour,distinctive_characteristics,found_date,found_time,location,latitude,longitude,additional_details,image_url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(1,b.itemName,b.category,b.description,b.brand||null,b.colour||null,b.distinctiveCharacteristics||null,b.foundDate,b.foundTime||null,b.location,b.latitude||null,b.longitude||null,b.additionalDetails||null,imageUrl||null);
   const id=Number(result.lastInsertRowid); const matches=await runMatching('found',id);
   res.status(201).json({id,status:'available',matches});
 });
 
-router.get('/items/:type',authRequired,(req:AuthRequest,res)=>{ const table=req.params.type==='lost'?'lost_items':'found_items'; if(!['lost_items','found_items'].includes(table))return res.status(404).json({error:'Unknown item type'}); const rows=db.prepare(`SELECT * FROM ${table} WHERE user_id=? ORDER BY created_at DESC`).all(req.user!.id); res.json(rows); });
-router.get('/matches',authRequired,(req:AuthRequest,res)=>{const rows=db.prepare(`SELECT m.*,l.item_name lost_name,l.location lost_location,l.image_url lost_image,f.item_name found_name,f.location found_location,f.image_url found_image FROM matches m JOIN lost_items l ON l.id=m.lost_item_id JOIN found_items f ON f.id=m.found_item_id WHERE l.user_id=? OR f.user_id=? ORDER BY m.confidence DESC`).all(req.user!.id,req.user!.id);res.json(rows);});
-router.get('/notifications',authRequired,(req:AuthRequest,res)=>res.json(db.prepare('SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC').all(req.user!.id)));
-router.post('/notifications/:id/read',authRequired,(req:AuthRequest,res)=>{db.prepare('UPDATE notifications SET read=1 WHERE id=? AND user_id=?').run(req.params.id,req.user!.id);res.json({ok:true});});
-router.get('/investigations',authRequired,(req:AuthRequest,res)=>res.json(db.prepare('SELECT * FROM agent_logs ORDER BY created_at DESC LIMIT 100').all()));
+router.get('/items/:type',(req,res)=>{ const table=req.params.type==='lost'?'lost_items':'found_items'; if(!['lost_items','found_items'].includes(table))return res.status(404).json({error:'Unknown item type'}); const rows=db.prepare(`SELECT * FROM ${table} ORDER BY created_at DESC`).all(); res.json(rows); });
+router.get('/matches',(_req,res)=>{const rows=db.prepare(`SELECT m.*,l.item_name lost_name,l.location lost_location,l.image_url lost_image,f.item_name found_name,f.location found_location,f.image_url found_image FROM matches m JOIN lost_items l ON l.id=m.lost_item_id JOIN found_items f ON f.id=m.found_item_id ORDER BY m.confidence DESC`).all();res.json(rows);});
+router.get('/notifications',(_req,res)=>res.json(db.prepare('SELECT * FROM notifications ORDER BY created_at DESC').all()));
+router.post('/notifications/:id/read',(req,res)=>{db.prepare('UPDATE notifications SET read=1 WHERE id=?').run(req.params.id);res.json({ok:true});});
+router.get('/investigations',(_req,res)=>res.json(db.prepare('SELECT * FROM agent_logs ORDER BY created_at DESC LIMIT 100').all()));
 
-router.get('/admin/users',authRequired,requireRole('admin'),(_req,res)=>res.json(db.prepare('SELECT id,name,email,role,email_verified,created_at FROM users').all()));
-router.get('/admin/analytics',authRequired,requireRole('admin'),(_req,res)=>res.json({users:(db.prepare('SELECT COUNT(*) count FROM users').get() as any).count,lost:(db.prepare('SELECT COUNT(*) count FROM lost_items').get() as any).count,found:(db.prepare('SELECT COUNT(*) count FROM found_items').get() as any).count,matches:(db.prepare('SELECT COUNT(*) count FROM matches').get() as any).count,recovered:(db.prepare("SELECT COUNT(*) count FROM recovery_records WHERE status='completed'").get() as any).count}));
+router.get('/admin/users',(_req,res)=>res.json(db.prepare('SELECT id,name,email,role,email_verified,created_at FROM users').all()));
+router.get('/admin/analytics',(_req,res)=>res.json({users:(db.prepare('SELECT COUNT(*) count FROM users').get() as any).count,lost:(db.prepare('SELECT COUNT(*) count FROM lost_items').get() as any).count,found:(db.prepare('SELECT COUNT(*) count FROM found_items').get() as any).count,matches:(db.prepare('SELECT COUNT(*) count FROM matches').get() as any).count,recovered:(db.prepare("SELECT COUNT(*) count FROM recovery_records WHERE status='completed'").get() as any).count}));
 
-router.post('/matches/:matchId/verification/start',authRequired,(req:AuthRequest,res)=>{const match=db.prepare('SELECT * FROM matches WHERE id=?').get(req.params.matchId) as any;if(!match)return res.status(404).json({error:'Match not found'});const lost=db.prepare('SELECT * FROM lost_items WHERE id=?').get(match.lost_item_id) as any;const questions=generateQuestions(lost);if(!questions.length)return res.status(400).json({error:'No private questions configured'});const inserts=questions.map(q=>{const answer=q.includes('brand')?lost.brand||'':q.includes('colour')?lost.colour||'':lost.distinctive_characteristics||'';return db.prepare('INSERT INTO verification_questions(claim_id,question,protected_answer_hash) VALUES (?,?,?)').run(match.id,q,hashAnswer(answer)).lastInsertRowid;});res.json({claimId:match.id,questions:questions.map((question,i)=>({id:inserts[i],question}))});});
-router.post('/matches/:matchId/verification/submit',authRequired,(req:AuthRequest,res)=>{const answers=z.record(z.string(),z.string()).parse(req.body.answers||{});const questionRows=db.prepare('SELECT * FROM verification_questions WHERE claim_id=?').all(req.params.matchId) as any[];let total=0;for(const q of questionRows){const answer=answers[String(q.id)]||'';const score=hashAnswer(answer)==q.protected_answer_hash?1:0;db.prepare('INSERT INTO verification_answers(claim_id,question_id,answer,score) VALUES (?,?,?,?)').run(req.params.matchId,q.id,answer,score);total+=score;}const average=questionRows.length?total/questionRows.length:0;db.prepare('UPDATE matches SET status=? WHERE id=?').run(average>=0.67?'verified':'review',req.params.matchId);res.json({status:average>=0.67?'verified':'review',score:average,recommendation:average>=0.67?'approved':'manual-review-required'});});
+router.post('/matches/:matchId/verification/start',(req:AuthRequest,res)=>{const match=db.prepare('SELECT * FROM matches WHERE id=?').get(req.params.matchId) as any;if(!match)return res.status(404).json({error:'Match not found'});const lost=db.prepare('SELECT * FROM lost_items WHERE id=?').get(match.lost_item_id) as any;const questions=generateQuestions(lost);if(!questions.length)return res.status(400).json({error:'No private questions configured'});const inserts=questions.map(q=>{const answer=q.includes('brand')?lost.brand||'':q.includes('colour')?lost.colour||'':lost.distinctive_characteristics||'';return db.prepare('INSERT INTO verification_questions(claim_id,question,protected_answer_hash) VALUES (?,?,?)').run(match.id,q,hashAnswer(answer)).lastInsertRowid;});res.json({claimId:match.id,questions:questions.map((question,i)=>({id:inserts[i],question}))});});
+router.post('/matches/:matchId/verification/submit',(req:AuthRequest,res)=>{const answers=z.record(z.string(),z.string()).parse(req.body.answers||{});const questionRows=db.prepare('SELECT * FROM verification_questions WHERE claim_id=?').all(req.params.matchId) as any[];let total=0;for(const q of questionRows){const answer=answers[String(q.id)]||'';const score=hashAnswer(answer)==q.protected_answer_hash?1:0;db.prepare('INSERT INTO verification_answers(claim_id,question_id,answer,score) VALUES (?,?,?,?)').run(req.params.matchId,q.id,answer,score);total+=score;}const average=questionRows.length?total/questionRows.length:0;db.prepare('UPDATE matches SET status=? WHERE id=?').run(average>=0.67?'verified':'review',req.params.matchId);res.json({status:average>=0.67?'verified':'review',score:average,recommendation:average>=0.67?'approved':'manual-review-required'});});
 
-router.post('/matches/:matchId/recover',authRequired,(req:AuthRequest,res)=>{const parsed=z.object({handoverLocation:z.string().optional(),handoverAt:z.string().optional(),notes:z.string().optional()}).parse(req.body);db.prepare('INSERT INTO recovery_records(match_id,user_id,status,handover_location,handover_at,notes) VALUES (?,?,?,?,?,?)').run(req.params.matchId,req.user!.id,'completed',parsed.handoverLocation||null,parsed.handoverAt||null,parsed.notes||null);db.prepare('UPDATE matches SET status=? WHERE id=?').run('completed',req.params.matchId);res.status(201).json({status:'completed'});});
+router.post('/matches/:matchId/recover',(req:AuthRequest,res)=>{const parsed=z.object({handoverLocation:z.string().optional(),handoverAt:z.string().optional(),notes:z.string().optional()}).parse(req.body);db.prepare('INSERT INTO recovery_records(match_id,user_id,status,handover_location,handover_at,notes) VALUES (?,?,?,?,?,?)').run(req.params.matchId,1,'completed',parsed.handoverLocation||null,parsed.handoverAt||null,parsed.notes||null);db.prepare('UPDATE matches SET status=? WHERE id=?').run('completed',req.params.matchId);res.status(201).json({status:'completed'});});
 
 router.use('/uploads', (req,res,next) => { const file=path.join(uploadDir,path.basename(req.path)); if(!fs.existsSync(file))return res.status(404).json({error:'Image not found'});res.sendFile(file); });
 export default router;
