@@ -26,6 +26,8 @@ export async function runMatching(reportType: 'lost' | 'found', reportId: number
       db.prepare(`INSERT INTO matches (lost_item_id,found_item_id,confidence,image_score,description_score,location_score,time_score,category_score,explanation,model_estimate)
         VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(lost_item_id,found_item_id) DO UPDATE SET confidence=excluded.confidence,image_score=excluded.image_score,description_score=excluded.description_score,location_score=excluded.location_score,time_score=excluded.time_score,category_score=excluded.category_score,explanation=excluded.explanation,model_estimate=excluded.model_estimate,updated_at=CURRENT_TIMESTAMP`).run(lost.id, found.id, confidence, imageScore, descriptionScore, location, time, category, `Matched on category, description, location and timing. Image score: ${vision.mode === 'openai-vision' ? 'AI-assisted estimate' : 'development estimate unavailable'}.`, vision.mode === 'openai-vision' ? 1 : 0);
       db.prepare('INSERT INTO agent_logs(agent_name,report_type,report_id,action,status,result) VALUES (?,?,?,?,?,?)').run('Orchestrator Agent', reportType, reportId, 'match-evaluation', 'completed', JSON.stringify({confidence, visionMode: vision.mode}));
+      const matchRow=db.prepare('SELECT id FROM matches WHERE lost_item_id=? AND found_item_id=?').get(lost.id,found.id) as any;
+      db.prepare('INSERT INTO notifications(user_id,title,message,type,link) VALUES (?,?,?,?,?)').run(lost.user_id,'Potential match found','A found report may match your lost item.', 'match', matchRow?`/matches/${matchRow.id}`:'/matches');
       analyses.push({ lostId: lost.id, foundId: found.id, confidence });
     }
   }

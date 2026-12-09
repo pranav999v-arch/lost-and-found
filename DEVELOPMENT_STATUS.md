@@ -15,6 +15,11 @@
 - Environment and deployment examples
 - Backend health/auth tests
 - Frontend production build
+- Enterprise-grade responsive landing page and application shell
+- Recharts operational dashboard with persisted API statistics
+- Redesigned multi-step lost/found reporting workflows
+- Investigation workspace with evidence factor breakdown
+- Mobile navigation and responsive application layouts
 
 ## Development-mode fallbacks
 

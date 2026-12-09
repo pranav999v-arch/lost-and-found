@@ -40,7 +40,16 @@ router.post('/auth/login', rateLimit({ windowMs: 15*60*1000, limit: 20 }), (req,
 
 router.get('/dashboard/stats', authRequired, (req:AuthRequest,res) => {
   const id=req.user!.id; const counts=(table:string)=>db.prepare(`SELECT COUNT(*) count FROM ${table} WHERE user_id=?`).get(id) as any;
-  res.json({lost:counts('lost_items').count,found:counts('found_items').count,potentialMatches:(db.prepare('SELECT COUNT(*) count FROM matches m JOIN lost_items l ON l.id=m.lost_item_id WHERE l.user_id=?').get(id) as any).count,pendingClaims:0,recovered:(db.prepare('SELECT COUNT(*) count FROM recovery_records WHERE user_id=? AND status=?').get(id,'completed') as any).count});
+  const potentialMatches=(db.prepare('SELECT COUNT(*) count FROM matches m JOIN lost_items l ON l.id=m.lost_item_id WHERE l.user_id=?').get(id) as any).count;
+  const pendingClaims=(db.prepare('SELECT COUNT(*) count FROM matches m JOIN lost_items l ON l.id=m.lost_item_id WHERE l.user_id=? AND m.status IN (?,?)').get(id,'potential','review') as any).count;
+  res.json({lost:counts('lost_items').count,found:counts('found_items').count,potentialMatches,pendingClaims,recovered:(db.prepare('SELECT COUNT(*) count FROM recovery_records WHERE user_id=? AND status=?').get(id,'completed') as any).count});
+});
+
+router.get('/analytics', authRequired, (req:AuthRequest,res) => {
+  const lostByCategory=db.prepare('SELECT category, COUNT(*) value FROM lost_items GROUP BY category ORDER BY value DESC').all();
+  const foundByCategory=db.prepare('SELECT category, COUNT(*) value FROM found_items GROUP BY category ORDER BY value DESC').all();
+  const recovery=(db.prepare("SELECT COUNT(*) count FROM recovery_records WHERE status='completed'").get() as any).count;
+  res.json({lostByCategory,foundByCategory,recovery});
 });
 
 router.post('/items/lost',authRequired,upload.single('image'),async (req:AuthRequest,res) => {
