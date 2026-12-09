@@ -8,7 +8,14 @@ import apiRouter from './routes/api';
 
 const app = express();
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
-app.use(cors({ origin: process.env.CLIENT_URL?.split(',') || ['http://localhost:5173'], credentials: true }));
+app.use(cors({
+  origin: (origin, callback) => {
+    const allowed=(process.env.CLIENT_URL?.split(',')||['http://localhost:5173']).map(value=>value.trim());
+    if (!origin || allowed.includes(origin) || /^http:\/\/((localhost)|(127\.0\.0\.1)):\d+$/.test(origin)) return callback(null,true);
+    callback(new Error('Origin not allowed'));
+  },
+  credentials: true,
+}));
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 app.use(express.json({ limit: '1mb' }));
 app.use('/api', apiRouter);
